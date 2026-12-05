@@ -1,0 +1,19 @@
+# The job the `notice_standing` state trigger requires by name. It hands the run's members
+# to decision-mail.notify; run by hand with no members it only sends what is still queued.
+schemaVersion: 2
+kind: Job
+metadata:
+  name: notice_standing_pipeline
+spec:
+  state: enabled
+  kind: workflow
+  max_active_runs: 1
+  default_input:
+    state_automation:
+      members: []
+  steps:
+    - id: notify
+      target: activity:decision_mail_notice
+      default_input:
+        input:
+          notice_members: "{{ input.state_automation.members }}"

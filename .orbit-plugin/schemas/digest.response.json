@@ -40,6 +40,11 @@
       "type": "integer",
       "minimum": 0,
       "description": "Requests that did not fit in this digest; the next one lists them."
+    },
+    "notices": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Standing notices core's digest listed in the mail; absent when there are none."
     }
   },
   "required": ["sent", "digest_id", "items", "confirmations", "raised", "omitted"],
