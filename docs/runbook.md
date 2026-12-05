@@ -1,7 +1,8 @@
 # decision-mail runbook
 
 Operator steps for the email decision channel on dk-server-2. The plugin is a transport:
-it mails requests and submits authenticated replies through `orbit.decision.submit`. Core
+it mails requests and standing notices, and submits authenticated replies through
+`orbit.decision.submit`. Core
 applies the answer. Nothing in this runbook asks you to paste a password, a channel key or
 a reply token into a file, a command argument or a chat. Commands that take a secret prompt
 for it and do not echo it.
@@ -61,10 +62,30 @@ orbit plugin enable decision-mail \
 ```
 
 `fs={{plugin_state}}` is the plugin's own bookkeeping directory. `network` is SMTP and
-IMAP. `orbit_tools` is the callback grant: `orbit.decision.list`, `orbit.decision.show`,
-`orbit.decision.submit` and `orbit.task.show`. The plugin never moves a task itself.
+IMAP. `orbit_tools` is the callback grant: `orbit.decision.digest`, `orbit.decision.list`,
+`orbit.decision.show`, `orbit.decision.submit`, `orbit.notice.show` and `orbit.task.show`.
+The plugin never moves a task itself.
 
-Enable only on the host. `enable --scope workspace` does not record grants.
+Enable only on the host. `enable --scope workspace` does not record grants. The plugin
+needs Orbit 0.55.0 or newer.
+
+### Upgrading an install
+
+A host that runs a build from before standing notices has not granted `orbit.notice.show`.
+The upgrade needs that grant, so pass the whole grant set again:
+
+```bash
+out=$(make -s export)
+orbit plugin upgrade decision-mail "$out" \
+  --grant 'fs={{plugin_state}}' \
+  --grant network \
+  --grant orbit_tools
+```
+
+Without `--grant`, an upgrade that widens the request disables the plugin and clears its
+grants; run the command again with them. Config and secrets are kept. A routine file you
+edited is not overwritten, and `decision-mail-notice` is seeded switched off: enable it as
+in section 6.
 
 ## 3. Secrets
 
@@ -104,7 +125,12 @@ orbit config set plugins.decision-mail.quiet_hours 22:00-07:00  # host-local; em
 
 `daily` mails `block_triage` requests at once and holds other gates for the digest. During
 quiet hours `notify` and `digest` fail with the retryable `quiet_hours` error and send at the
-end of the window.
+end of the window. Standing notices are different: their run succeeds, the plugin keeps
+their ids, and the first poll after the window sends those still open. `immediate` and
+`daily` both send standing notices; `off` sends none.
+
+How long a `warn` notice stands before it is mailed is core config, `[decision_channel]
+notice_after` (default `60m`; `"off"` mails none).
 
 Turn the channel on in the workspace config (`[decision_channel] enabled = true`) before
 expecting requests to be raised. With it off, core raises nothing and there is nothing to
@@ -142,8 +168,9 @@ is refused by core as `sender_not_allowed` and also gets no reply mail.
 
 ## 6. Enable the routines
 
-`orbit plugin enable` seeds three routines, switched off, as
+`orbit plugin enable` seeds four routines, switched off, as
 `.orbit/routines/decision-mail-notify.yaml`,
+`.orbit/routines/decision-mail-notice.yaml`,
 `.orbit/routines/decision-mail-poll.yaml` and
 `.orbit/routines/decision-mail-digest.yaml`.
 
@@ -152,7 +179,13 @@ is refused by core as `sender_not_allowed` and also gets no reply mail.
 to the workspace's base branch. The seeded file says `set-owner-machine-before-enabling`
 and `main` until you change them.
 
-`decision-mail-poll` runs every five minutes and reads the mailbox.
+`decision-mail-notice` fires when a `warn` notice has stood for `notice_after`, and needs
+the same two `trigger.state` edits. It sends one message for the notices that are ready,
+with no token: a reply to it applies nothing, gets no answer and stays in the inbox, seen
+and flagged. Enable `decision-mail-poll` with it.
+
+`decision-mail-poll` runs every five minutes, sends any notices still queued and reads the
+mailbox.
 
 `decision-mail-digest` runs daily at 08:00 and mails the digest. Routines reject a `dedupe`
 key, so `policy.overlap: forbid` keeps a second digest from starting while one runs. Reply to
@@ -164,6 +197,7 @@ In each file set `enabled: true`, then confirm the clock will see them:
 ```bash
 orbit routine list
 orbit routine show decision-mail-notify
+orbit routine show decision-mail-notice
 orbit routine show decision-mail-poll
 orbit routine show decision-mail-digest
 orbit clock status
@@ -171,7 +205,7 @@ orbit clock status
 
 `enabled: false` is how you turn one off again. `orbit routine pause <name>` holds it on
 this machine only; `orbit routine resume <name>` clears that pause. The clock has to be
-running or neither routine fires.
+running or no routine fires.
 
 Check the plugin before relying on it:
 
@@ -197,7 +231,7 @@ Counters accumulate until the state file is replaced. They cover:
 
 | Counter | When it moves |
 |---|---|
-| `drops.<reason>` | The plugin dropped a message before core: sender not allowlisted, envelope sender not allowlisted, authentication failed, malformed or missing token, unknown request, not addressed to the channel, unreadable, or too large. |
+| `drops.<reason>` | The plugin dropped a message before core: sender not allowlisted, envelope sender not allowlisted, authentication failed, malformed or missing token, unknown request, not addressed to the channel, unreadable, too large, or a reply to a notice mail (`notice_reply`, left flagged for you to read). |
 | `refusals.<code>` | Core refused a submission. Silent codes (`sender_not_allowed`, `authentication_failed`, `request_not_found`) get no reply mail. The others get the design's refusal mail, except a code that needs you (`decision_channel_disabled`, `channel_not_registered`, `caller_not_allowed`), which stops the poll and leaves the message unseen. |
 | `transport.smtp` / `transport.imap` | A send failed, or the poll could not log in or read the mailbox. |
 | `loop_guard` | A fourth unparseable reply for one request was not answered. The first three still get a re-listing. |
@@ -261,12 +295,15 @@ Revocation is immediate. Outstanding tokens stop verifying and every submission 
 is revoked.
 
 Stop the routines so the plugin stops sending and polling. Set `enabled: false` in
-`.orbit/routines/decision-mail-notify.yaml` and `.orbit/routines/decision-mail-poll.yaml`,
+`.orbit/routines/decision-mail-notify.yaml`, `.orbit/routines/decision-mail-notice.yaml`,
+`.orbit/routines/decision-mail-poll.yaml` and `.orbit/routines/decision-mail-digest.yaml`,
 or pause them:
 
 ```bash
 orbit routine pause decision-mail-notify
+orbit routine pause decision-mail-notice
 orbit routine pause decision-mail-poll
+orbit routine pause decision-mail-digest
 ```
 
 Open requests remain on the dashboard and can still be answered there. Mail will not
@@ -287,6 +324,11 @@ that did get a reply applied is already applied: if the confirmation or the refu
 then fails to send, the reply is still filed, `transport.smtp` increments, and the human
 may not see the confirmation. Check the request on the dashboard; there is no second
 confirmation tool. The counter is the record that the notice did not go out.
+
+**Standing notices.** A notice run that cannot send returns `smtp_failed` and keeps the
+ids queued. Orbit shows the run as failed and does not fire those notices again; the next
+successful `decision-mail.poll` sends the ones still open and reports `notices_error` until
+then.
 
 **IMAP.** `decision-mail.poll` returns `imap_failed` and is retryable. Messages stay
 unseen in the inbox and are handled oldest-first on the next successful poll, with the

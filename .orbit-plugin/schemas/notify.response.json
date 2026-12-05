@@ -29,6 +29,22 @@
         "required": ["request_id", "reason"],
         "additionalProperties": false
       }
+    },
+    "notices": {
+      "type": "array",
+      "description": "Only for a call with notice_members: what became of each notice named or still queued. mailed is detailed in the message, counted is in its count of the rest, deferred waits for the quiet hours to end.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "notice_id": { "type": "string", "pattern": "^ntc_[0-9a-f]{16}$" },
+          "outcome": {
+            "type": "string",
+            "enum": ["mailed", "counted", "already_mailed", "deferred", "closed", "expired", "not_standing", "not_found", "mode_off"]
+          }
+        },
+        "required": ["notice_id", "outcome"],
+        "additionalProperties": false
+      }
     }
   },
   "required": ["sent", "skipped"],

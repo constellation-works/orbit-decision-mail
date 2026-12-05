@@ -22,7 +22,8 @@ from collections.abc import Callable
 from typing import Any, Protocol
 
 # Refusal codes `orbit.decision.submit` and `orbit.decision.show` name as their message
-# prefix (Orbit's orbit-setup plugins.md, "Decision channels").
+# prefix (Orbit's orbit-setup plugins.md, "Decision channels"), and the one
+# `orbit.notice.show` names for an unknown notice.
 REFUSAL_CODES = (
     "decision_channel_disabled",
     "channel_not_registered",
@@ -36,6 +37,7 @@ REFUSAL_CODES = (
     "request_superseded",
     "answer_not_allowed",
     "request_not_found",
+    "notice_not_found",
 )
 _REFUSAL = re.compile(r"\b(" + "|".join(REFUSAL_CODES) + r"):")
 CALL_TIMEOUT_SECONDS = 45.0
