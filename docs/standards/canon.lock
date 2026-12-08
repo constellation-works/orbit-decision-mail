@@ -1,0 +1,23 @@
+# Written by canon sync; do not edit.
+format = 1
+tool = "canon 0.1.0"
+
+[canon]
+url = "https://github.com/constellation-works/constellation.git"
+name = "constellation"
+commit = "ef77b940cc85394af76573e62bccf8a90199fc1c"
+
+[[standard]]
+id = "STD-03"
+version = 2
+tree = "6410e5b72811c1742cae07e759caac5e5815203f"
+
+[[standard]]
+id = "STD-04"
+version = 2
+tree = "34d7087d771974671bd1a78e45463e82e3ced4fd"
+
+[[standard]]
+id = "STD-05"
+version = 1
+tree = "691d0939cccdcae61703950d9fb16f1b7fdc6373"
