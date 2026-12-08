@@ -117,6 +117,18 @@ tests:
     expect:
       error:
         code: not_configured
+  - name: notice_notify_refuses_until_configured
+    tool: notify
+    input: {"notice_members": [{"key": "ntc_0123456789abcdef"}]}
+    expect:
+      error:
+        code: not_configured
+  - name: notice_notify_takes_no_other_input
+    tool: notify
+    input: {"notice_members": [], "resend": true}
+    expect:
+      error:
+        code: invalid_argument
   - name: digest_refuses_until_configured
     tool: digest
     input: {}
