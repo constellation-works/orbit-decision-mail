@@ -1,0 +1,3 @@
+[adopt]
+canon = "https://github.com/constellation-works/constellation.git"
+standards = ["STD-03", "STD-04", "STD-05"]
