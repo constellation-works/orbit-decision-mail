@@ -1,6 +1,7 @@
 ---
 codebase: orbit-decision-mail
 owner: daniel
+tier: tertiary
 summary: Email transport plugin for Orbit's human decision channel — mails decision requests on held work and turns authenticated replies into decisions, so held work can be answered from an inbox.
 status: active
 stack: Python
