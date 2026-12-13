@@ -53,6 +53,7 @@ This repository adopts these standards from the `constellation` canon, vendored 
 
 Follow them; they are normative. To deviate from a rule, record a decision in this repository's design docs citing `STD-nn@<version> §Rn` and list it under `[[adopt.deviation]]` in `canon.toml`; never edit `docs/standards/` (`sh docs/standards/check.sh` enforces this).
 Reviewers check every change against the adopted standards and report violations as `STD-nn §Rn` with file:line evidence.
+If a vendored standards file is wrong, attach a patch for the canon to the task and stop; never sync from a local canon clone.
 Profile: [cli, rust, service, stateful, ui]
 Principles v1: [principles/principles.md](docs/standards/principles/principles.md)
 <!-- canon:end -->

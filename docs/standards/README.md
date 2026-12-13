@@ -14,7 +14,7 @@ This directory holds read-only copies of the standards this repository adopts fr
 
 Each standard is a directory. `STD-nn.md` holds its rules, where they apply and how to deviate: read it first. `why.md` explains each rule, `checks.md` names what enforces it, `exemplars.md` gives worked examples, `CHANGELOG.md` records its versions, and `rules.toml` indexes its rules.
 
-Source: `https://github.com/constellation-works/constellation.git` at commit `6116894bbeebf036a208728562c2869c5f355968`; `canon.lock` records each standard's pin.
+Source: `https://github.com/constellation-works/constellation-hub.git` at commit `6116894bbeebf036a208728562c2869c5f355968`; `canon.lock` records each standard's pin.
 
 ## Normative
 
