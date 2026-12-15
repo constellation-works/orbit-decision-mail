@@ -40,7 +40,7 @@ Handler = Callable[[JsonObject, JsonObject, Deps], JsonObject]
 TOOLS: Mapping[str, tuple[frozenset[str], Handler]] = {
     "status": (frozenset(), status),
     "activity": (frozenset(), activity),
-    "notify": (frozenset({"request_ids", "resend"}), notify),
+    "notify": (frozenset({"request_ids", "resend", "notice_members"}), notify),
     "poll": (frozenset(), poll),
     "digest": (frozenset(), digest),
     "parse-reply": (frozenset({"text", "answers"}), parse_reply),

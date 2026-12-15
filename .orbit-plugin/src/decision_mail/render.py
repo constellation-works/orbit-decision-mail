@@ -1,8 +1,10 @@
-"""Outbound mail: the decision request (design §6), confirmations (§8) and refusals (§5).
+"""Outbound mail: the decision request (design §6), confirmations (§8), refusals (§5), the
+digest (§6, §7) and standing notices (§13).
 
-Every field taken from a request or task record is reduced to single-line text before it
-reaches a header or a body line, so record text can never inject a header or a fake
-transport line.
+Every field taken from a request, task or notice record is reduced to single-line text before
+it reaches a header or a body line, so record text can never inject a header or a fake
+transport line. A notice body keeps its lines, each behind a `|` margin that no transport
+line can start with.
 """
 
 from __future__ import annotations
@@ -14,9 +16,12 @@ from email.headerregistry import Address
 from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
 from typing import Any
+from urllib.parse import urlsplit
 
 from decision_mail.config import Config
 from decision_mail.grammar import WORDS, normalize
+from decision_mail.inbound import NOTICE_MESSAGE_ID
+from decision_mail.notices import DIGEST_MAX_NOTICES, MAX_SHOWN, linked_task
 from decision_mail.tokens import TokenError, unix_seconds
 
 GATE_SUMMARY = {
@@ -178,14 +183,19 @@ def remaining(expires_at: str, now: datetime) -> str | None:
         return None
     if seconds <= 0:
         return "already expired"
-    minutes = seconds // 60
+    return f"in {span(seconds)}"
+
+
+def span(seconds: int) -> str:
+    """A length of time as `2d 4h`, `5h 30m` or `12m`; never less than a minute."""
+    minutes = max(seconds, 0) // 60
     days, rest = divmod(minutes, 1440)
     hours, mins = divmod(rest, 60)
     if days:
-        return f"in {days}d {hours}h"
+        return f"{days}d {hours}h"
     if hours:
-        return f"in {hours}h {mins}m"
-    return f"in {max(mins, 1)}m"
+        return f"{hours}h {mins}m"
+    return f"{max(mins, 1)}m"
 
 
 def _answers(request: Mapping[str, Any]) -> list[tuple[str, str, str]]:
@@ -313,6 +323,7 @@ def digest_mail(
     confirmations: Sequence[Confirmation],
     now: datetime,
     omitted: int = 0,
+    standing: Sequence[Mapping[str, Any]] = (),
 ) -> EmailMessage:
     counts = {name: sum(1 for item in items if item.section == name) for name in SECTION_TITLES}
     body = _digest_head(digest_id, items)
@@ -338,12 +349,16 @@ def digest_mail(
             ]
     if omitted:
         body += ["", f"{omitted} more request(s) did not fit; the next digest lists them."]
+    if standing:
+        body += ["", *_digest_notices(standing)]
     if items:
         body += ["", DIGEST_INSTRUCTION]
     body += _digest_dashboard()
     message = _message(config, config.notify_to, body, "auto-generated")
+    standing_count = f", {len(standing)} standing notice(s)" if standing else ""
     message["Subject"] = (
-        f"[orbit] decision digest {now.date().isoformat()}: {len(items)} to decide [{digest_id}]"
+        f"[orbit] decision digest {now.date().isoformat()}: {len(items)} to decide"
+        f"{standing_count} [{digest_id}]"
     )
     message["Reply-To"] = config.address
     return message
@@ -443,3 +458,155 @@ def _digest_listing(config: Config, items: Sequence[DigestItem], now: datetime) 
 
 def _digest_dashboard() -> list[str]:
     return ["", "The dashboard's decision list shows every open request."]
+
+
+def _digest_notices(standing: Sequence[Mapping[str, Any]]) -> list[str]:
+    """The notices core's digest lists as still standing (design §13.5), mailed or not.
+
+    They carry no item number: nothing in the section can be answered.
+    """
+    rows = [
+        "Standing notices (agents wrote these titles; Orbit has not verified them, and a "
+        "reply applies nothing to them):"
+    ]
+    for notice in standing[:DIGEST_MAX_NOTICES]:
+        workspace = notice.get("workspace")
+        name = workspace.get("name") if isinstance(workspace, dict) else None  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+        age = notice.get("age_seconds")
+        facts = [f"in {line(name or 'unknown workspace', 80)}", _task_text(notice)]
+        if isinstance(age, int):
+            facts.append(f"standing {span(age)}")
+        rows.append(f"  - {line(notice.get('title') or '(untitled notice)', 120)}")
+        rows.append(f"     {line(notice.get('id', ''), 64)}; {'; '.join(facts)}")
+    if len(standing) > DIGEST_MAX_NOTICES:
+        more = len(standing) - DIGEST_MAX_NOTICES
+        rows.append(f"  {more} more standing notice(s) are on the dashboard's Notices tab.")
+    return rows
+
+
+def _task_text(notice: Mapping[str, Any]) -> str:
+    task_id, status = linked_task(notice)
+    if not task_id:
+        return "no linked task"
+    return f"task {line(task_id, 64)}" + (f" ({line(status, 40)})" if status else "")
+
+
+# --- standing notices (design §13.4) ------------------------------------------------------
+
+# Characters of a notice body a mail shows: the cut Orbit's agent brief uses.
+NOTICE_BODY_CHARS = 600
+_BODY_MARGIN = "     | "
+
+
+@dataclass(frozen=True)
+class StandingNotice:
+    """A notice as `orbit.notice.show` returned it, with the open requests on its task."""
+
+    record: Mapping[str, Any]
+    request_ids: tuple[str, ...]
+
+
+def notice_mail(
+    config: Config, mail_id: str, standing: Sequence[StandingNotice], now: datetime
+) -> EmailMessage:
+    """One message for the notices that became standing: ten detailed, the rest counted.
+
+    It carries no token and no transport line, so there is nothing a reply could apply.
+    """
+    shown = standing[:MAX_SHOWN]
+    count = len(standing)
+    body = [
+        f"Standing Orbit notices of kind warn: {count}.",
+        "",
+        "An agent wrote the text of each notice and Orbit has not verified it.",
+        "This mail carries no token and replying to it applies nothing. A choice that is "
+        "yours to make is a decision request, which has its own mail.",
+    ]
+    for number, notice in enumerate(shown, start=1):
+        body += ["", *_notice_detail(config, number, notice, now)]
+    if count > len(shown):
+        body += [
+            "",
+            f"{count - len(shown)} more standing notice(s) are not detailed here; the "
+            "dashboard's Notices tab and the next digest list them.",
+        ]
+    if not config.dashboard_url:
+        body += ["", "The dashboard's Notices tab shows every open notice."]
+    message = _message(config, config.notify_to, body, "auto-generated")
+    del message["Message-ID"]
+    message["Message-ID"] = f"<{NOTICE_MESSAGE_ID}{mail_id}@{config.domain}>"
+    noun = "notice" if count == 1 else "notices"
+    message["Subject"] = f"[orbit] standing {noun}: {count} waiting [{mail_id}]"
+    message["Reply-To"] = config.address
+    return message
+
+
+def _notice_detail(config: Config, number: int, notice: StandingNotice, now: datetime) -> list[str]:
+    record = notice.record
+    try:
+        age = span(int(now.timestamp()) - unix_seconds(str(record.get("opened_at", ""))))
+    except TokenError:
+        age = "unknown"
+    workspace = record.get("workspace")
+    name = workspace.get("name") if isinstance(workspace, dict) else None  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+    task_id, status = linked_task(record)
+    task = "none"
+    if task_id:
+        task = f"{line(task_id, 64)} ({line(status or 'status unknown', 40)})"
+    requests = ", ".join(line(rid, 64) for rid in notice.request_ids)
+    rows = [
+        f"{number}. {line(record.get('title') or '(untitled notice)', 120)}",
+        f"   Notice:    {line(record.get('id', ''), 64)}",
+        f"   Workspace: {line(name or 'unknown', 80)}",
+        f"   Author:    {_author(record)}",
+        f"   Task:      {task}",
+        f"   Standing:  {age}",
+        f"   Open decision requests: {requests or 'none open on this task in this workspace'}",
+        "   Text (written by an agent, not verified):",
+        *_body_lines(record.get("body")),
+    ]
+    link = _notice_link(config, task_id, notice.request_ids)
+    if link:
+        rows.append(f"   Dashboard: {link}")
+    return rows
+
+
+def _author(record: Mapping[str, Any]) -> str:
+    """Class, crew and the author's task, which for a resident is its mandate's task."""
+    author = record.get("author")
+    fields: Mapping[str, Any] = author if isinstance(author, dict) else {}
+    parts = [line(fields.get("class") or "unknown", 40)]
+    if fields.get("crew"):
+        parts.append(f"crew {line(fields['crew'], 64)}")
+    if fields.get("task_id"):
+        resident = str(record.get("dedupe_key") or "").startswith("resident:")
+        label = "resident, mandate task" if resident else "task"
+        parts.append(f"{label} {line(fields['task_id'], 64)}")
+    return ", ".join(parts)
+
+
+def _body_lines(body: Any) -> list[str]:
+    """The notice body as plain text, cut to `NOTICE_BODY_CHARS`, every line behind a margin."""
+    cleaned = "\n".join(
+        "".join(char for char in row.replace("\t", " ") if char.isprintable()).rstrip()
+        for row in str(body or "").splitlines()
+    ).strip("\n")
+    if not cleaned:
+        return [f"{_BODY_MARGIN}(no text)"]
+    rows = [f"{_BODY_MARGIN}{row}" for row in cleaned[:NOTICE_BODY_CHARS].split("\n")]
+    if len(cleaned) > NOTICE_BODY_CHARS:
+        rows.append(f"     (cut at {NOTICE_BODY_CHARS} characters; the dashboard has the rest)")
+    return rows
+
+
+def _notice_link(config: Config, task_id: str, request_ids: Sequence[str]) -> str | None:
+    """The configured task link when it can be filled for this notice, else the Notices tab."""
+    if not config.dashboard_url:
+        return None
+    if task_id and (request_ids or "{request_id}" not in config.dashboard_url):
+        request_id = line(request_ids[0], 64) if request_ids else ""
+        return config.dashboard_link(line(task_id, 64), request_id)
+    parts = urlsplit(config.dashboard_url)
+    if not parts.scheme or not parts.netloc:
+        return None
+    return f"{parts.scheme}://{parts.netloc}/#notices"

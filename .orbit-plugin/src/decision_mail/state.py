@@ -1,19 +1,22 @@
-"""The plugin's own bookkeeping under plugin state: which requests were mailed, refusal-mail
-rate limits, the unparseable-reply loop guard, recent drops, transport errors and a bounded
-record of drops, refusals and suppressions.
+"""The plugin's own bookkeeping under plugin state: which requests were mailed, which standing
+notices are owed or were mailed, refusal-mail rate limits, the unparseable-reply loop guard,
+recent drops, transport errors and a bounded record of drops, refusals and suppressions.
 
 It holds no secret, no token, no message body and no header dump. An event keeps the sender
 address, the reason, the request id and the time. `notify` and `poll` hold `run.lock` for
 their whole call, so two calls never interleave their read-modify-write; the file is replaced
 atomically and created owner-only. A state file written by a newer plugin is never overwritten.
 
+`queued_notices` holds the standing notices a mail still owes and `mailed_notices` the ones
+already sent, each as a notice id and a time: no title and no body.
+
 Digest answers are confirmed in batches: `poll` queues one `pending_confirmations` entry per
 applied item (request, task, title, answer, task status; no mail text) and the next digest mail
 lists and clears them. `last_digest` records the latest digest sent.
 
 Counters are cumulative for the life of the state file. The event list keeps the newest
-`MAX_EVENTS` (20); an older event is evicted first. Schema 1 and 2 files still load. The next
-save stamps schema 3, which this shape belongs to.
+`MAX_EVENTS` (20); an older event is evicted first. Schema 1, 2 and 3 files still load. The
+next save stamps schema 4, which this shape belongs to.
 """
 
 from __future__ import annotations
@@ -29,18 +32,22 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 STATE_FILE = "state.json"
 LOCK_FILE = "run.lock"
 LOCK_DEADLINE_SECONDS = 20.0
 MAX_DROPS = 20
 # Applied digest answers waiting for the next digest; the oldest is evicted past the bound.
 MAX_PENDING = 100
+# Notices still owed a mail, and notices mailed; the oldest is evicted past each bound.
+MAX_QUEUED_NOTICES = 100
+MAX_MAILED_NOTICES = 500
 # Newest events kept. Documented in README.md and docs/runbook.md; tests import this name.
 MAX_EVENTS = 20
 RETAIN = timedelta(days=14)
 _REASON = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 _REQUEST_ID = re.compile(r"^dr-[0-9a-f]{16}$")
+_NOTICE_ID = re.compile(r"^ntc_[0-9a-f]{16}$")
 _KINDS = frozenset({"drop", "refusal", "transport", "loop_guard"})
 _TRANSPORT = frozenset({"smtp", "imap"})
 
@@ -71,6 +78,8 @@ def empty() -> dict[str, Any]:
         "parse_refusals": {},
         "drops": [],
         "pending_confirmations": [],
+        "queued_notices": {},
+        "mailed_notices": {},
         "counters": empty_counters(),
         "events": [],
         "last_notify": None,
@@ -183,6 +192,20 @@ def queue_confirmation(state: dict[str, Any], entry: dict[str, Any]) -> None:
     del pending[:-MAX_PENDING]
 
 
+def queue_notices(state: dict[str, Any], notice_ids: list[str], at: str) -> None:
+    """Owe a mail for each notice not mailed yet; one already queued keeps its first time."""
+    queued: dict[str, Any] = state["queued_notices"]
+    for notice_id in notice_ids:
+        if notice_id not in state["mailed_notices"]:
+            queued.setdefault(notice_id, {"at": at})
+
+
+def mark_notices_mailed(state: dict[str, Any], notice_ids: list[str], at: str) -> None:
+    for notice_id in notice_ids:
+        state["queued_notices"].pop(notice_id, None)
+        state["mailed_notices"][notice_id] = {"at": at}
+
+
 def record_event(
     state: dict[str, Any],
     *,
@@ -266,6 +289,8 @@ def normalize(state: dict[str, Any]) -> None:
         if isinstance(pending, list)
         else []
     )
+    state["queued_notices"] = _notice_table(state.get("queued_notices"), MAX_QUEUED_NOTICES)
+    state["mailed_notices"] = _notice_table(state.get("mailed_notices"), MAX_MAILED_NOTICES)
     events = state.get("events")
     kept = [event for event in events if _event_ok(event)] if isinstance(events, list) else []
     state["events"] = kept[-MAX_EVENTS:]
@@ -318,6 +343,22 @@ def _pending_ok(value: Any) -> bool:
     )
 
 
+def _notice_table(value: Any, bound: int) -> dict[str, Any]:
+    """The well-formed `{id: {"at": time}}` entries, the newest `bound` of them."""
+    if not isinstance(value, dict):
+        return {}
+    kept = [
+        (key, {"at": entry["at"]})
+        for key, entry in value.items()
+        if isinstance(key, str)
+        and _NOTICE_ID.fullmatch(key) is not None
+        and isinstance(entry, dict)
+        and isinstance(entry.get("at"), str)
+    ]
+    kept.sort(key=lambda item: (item[1]["at"], item[0]))
+    return dict(kept[-bound:])
+
+
 def _event_ok(value: Any) -> bool:
     fields = {"at", "kind", "reason", "sender", "request_id"}
     if not isinstance(value, dict) or set(value) != fields:
@@ -343,6 +384,7 @@ def _prune(state: dict[str, Any], now: datetime) -> None:
         ("notified", "expires_at", now - timedelta(days=1)),
         ("refusal_mail", "at", now - RETAIN),
         ("parse_refusals", "at", now - RETAIN),
+        ("queued_notices", "at", now - RETAIN),
     ):
         table: dict[str, Any] = state[key]
         for request_id in list(table):

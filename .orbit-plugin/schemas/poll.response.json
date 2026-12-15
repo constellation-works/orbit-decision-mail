@@ -63,6 +63,26 @@
       },
       "required": ["applied", "refused", "dropped"],
       "additionalProperties": false
+    },
+    "notices": {
+      "type": "array",
+      "description": "Queued standing notices this poll sent or dropped.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "notice_id": { "type": "string", "pattern": "^ntc_[0-9a-f]{16}$" },
+          "outcome": {
+            "type": "string",
+            "enum": ["mailed", "counted", "already_mailed", "deferred", "closed", "expired", "not_standing", "not_found", "mode_off"]
+          }
+        },
+        "required": ["notice_id", "outcome"],
+        "additionalProperties": false
+      }
+    },
+    "notices_error": {
+      "type": "string",
+      "description": "Error code when queued notices could not be read or sent; they stay queued."
     }
   },
   "required": ["messages", "counts"],

@@ -1,10 +1,10 @@
 """Tool handlers. Each takes validated input, the call context and the transport
 dependencies, and returns output.
 
-The plugin is a transport: `notify` mails open decision requests, `poll` reads replies,
-authenticates them (design §4 layers 4–5) and hands each answer to
-`orbit.decision.submit`, where core re-checks everything and applies it. Nothing here moves
-a task.
+The plugin is a transport: `notify` mails open decision requests, or the standing notices
+its run names (design §13), and `poll` reads replies, authenticates them (design §4 layers
+4–5) and hands each answer to `orbit.decision.submit`, where core re-checks everything and
+applies it. A notice mail takes no answer. Nothing here moves a task.
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from decision_mail import __version__, grammar, inbound, redact, render, schedule
+from decision_mail import __version__, grammar, inbound, notices, redact, render, schedule
 from decision_mail.config import (
     SECRET_NAMES,
     Config,
@@ -37,7 +37,9 @@ from decision_mail.state import (
     StateError,
     StateStore,
     empty,
+    mark_notices_mailed,
     queue_confirmation,
+    queue_notices,
     record_drop,
     record_event,
     report,
@@ -187,12 +189,15 @@ def activity(_input: dict[str, Any], _context: dict[str, Any], deps: Deps) -> di
 
 
 def notify(tool_input: dict[str, Any], context: dict[str, Any], deps: Deps) -> dict[str, Any]:
-    """Mail the open decision requests the batching mode lets go out on their own.
+    """Mail the open decision requests the batching mode lets go out on their own, or with
+    `notice_members` the standing notices a `notice_standing` run carries.
 
     `immediate` mails every request not yet mailed; `daily` only the `block_triage` ones (the
     other gates wait for the digest); `off` none. A send inside the quiet hours fails
     retryably, so the trigger keeps the request un-notified until the window ends.
     """
+    if "notice_members" in tool_input:
+        return _notify_notices(tool_input, context, deps)
     config = _config(context, ("smtp_password", "channel_key"))
     wanted = _request_ids(tool_input.get("request_ids"))
     resend = tool_input.get("resend", False) is True
@@ -327,15 +332,178 @@ def _task(deps: Deps, task_id: str, fields: list[str] | None = None) -> dict[str
         return {}
 
 
+# --- standing notices ---------------------------------------------------------------------
+
+
+def _notify_notices(
+    tool_input: dict[str, Any], context: dict[str, Any], deps: Deps
+) -> dict[str, Any]:
+    """Owe a mail for each notice the run names, then send what is owed (design §13).
+
+    A send inside the quiet hours succeeds with the notices `deferred`: core does not fire a
+    failed member again, so the queue and not a retry carries them past the window.
+    """
+    others = sorted(set(tool_input) - {"notice_members"})
+    if others:
+        raise ToolError(
+            "invalid_argument", f"notice_members cannot be combined with {', '.join(others)}"
+        )
+    members = notices.member_ids(tool_input.get("notice_members"))
+    if members is None:
+        raise ToolError(
+            "invalid_argument",
+            f"notice_members must list at most {notices.MAX_MEMBERS} state members whose key "
+            "is a notice id (ntc_…)",
+        )
+    config = _config(context, ("smtp_password",))
+    store = _store(deps)
+    now = deps.now()
+    with _locked(store, "notify"):
+        state = _load(store)
+        earlier = [notice_id for notice_id in members if notice_id in state["mailed_notices"]]
+        queue_notices(state, members, now.isoformat())
+        _save(store, state, now)
+        outcomes = {notice_id: "already_mailed" for notice_id in earlier}
+        outcomes.update(_deliver_notices(config, context, deps, store, state, now, tool="notify"))
+        waiting = len(state["queued_notices"])
+        state["last_notify"] = _run_record(
+            now, notices_sent=_mailed(outcomes), notices_waiting=waiting
+        )
+        _save(store, state, now)
+    return {"sent": [], "skipped": [], "notices": _notice_outcomes(outcomes)}
+
+
+def _deliver_notices(
+    config: Config,
+    context: dict[str, Any],
+    deps: Deps,
+    store: StateStore,
+    state: dict[str, Any],
+    now: datetime,
+    *,
+    tool: str,
+) -> dict[str, str]:
+    """Mail every queued notice that still stands, in one message; the caller holds the lock.
+
+    Returns each handled notice's outcome. A notice that cannot be read or sent stays queued
+    and raises a retryable error, after what did happen is saved.
+    """
+    queued = list(state["queued_notices"])
+    if not queued:
+        return {}
+    if config.digest_mode == "off":
+        state["queued_notices"] = {}
+        _save(store, state, now)
+        return dict.fromkeys(queued, "mode_off")
+    if schedule.deferred_until(config.quiet_hours, now) is not None:
+        return dict.fromkeys(queued, "deferred")
+
+    outcomes: dict[str, str] = {}
+    standing: list[dict[str, Any]] = []
+    unread: list[str] = []
+    for notice_id in queued:
+        try:
+            record = _notice(deps, notice_id)
+        except CallbackError as error:
+            unread.append(error.message)
+            if error.unknown_outcome:
+                break  # a callback that hangs must not use up the poll's time notice by notice
+            continue
+        except CoreRefusal as refusal:
+            if refusal.code != "notice_not_found":
+                unread.append(refusal.code)
+                continue
+            reason: str | None = "not_found"
+        else:
+            reason = notices.dropped_because(record)
+            if reason is None:
+                standing.append(record)
+        if reason is not None:
+            del state["queued_notices"][notice_id]
+            outcomes[notice_id] = reason
+    _save(store, state, now)
+
+    if standing:
+        standing.sort(key=lambda r: (str(r.get("opened_at", "")), str(r.get("id", ""))))
+        listing = _call(deps, "orbit.decision.list", {})
+        requests = _open_requests(listing, now)
+        ids = [str(record.get("id")) for record in standing]
+        mail_id = (
+            "nm-" + hashlib.sha256("|".join([now.isoformat(), *ids]).encode()).hexdigest()[:16]
+        )
+        message = render.notice_mail(
+            config,
+            mail_id,
+            [
+                render.StandingNotice(record, requests.get(notices.linked_task(record)[0], ()))
+                for record in standing
+            ],
+            now,
+        )
+        with Outbox(config, secret(context, "smtp_password") or "", deps.smtp) as outbox:
+            try:
+                outbox.send(message)
+            except TransportError as error:
+                state["last_error"] = _error_record(now, tool, "smtp_failed", str(error))
+                _observe(state, kind="transport", reason="smtp", at=now.isoformat())
+                _save(store, state, now)
+                raise ToolError(
+                    "smtp_failed",
+                    f"sending the notice mail failed: {error}; the notices stay queued",
+                    retryable=True,
+                    detail={"queued": len(state["queued_notices"])},
+                ) from None
+        mark_notices_mailed(state, ids, now.isoformat())
+        _save(store, state, now)
+        for position, notice_id in enumerate(ids):
+            outcomes[notice_id] = "mailed" if position < notices.MAX_SHOWN else "counted"
+
+    if unread:
+        raise ToolError(
+            "orbit_callback_failed",
+            f"{len(unread)} notice(s) could not be read and stay queued: {unread[0]}",
+            retryable=True,
+            detail={"queued": len(state["queued_notices"])},
+        )
+    return outcomes
+
+
+def _notice(deps: Deps, notice_id: str) -> dict[str, Any]:
+    payload = deps.orbit.call("orbit.notice.show", {"id": notice_id})
+    record = payload.get("notice")
+    if not isinstance(record, dict) or record.get("id") != notice_id:  # pyright: ignore[reportUnknownMemberType]
+        raise CallbackError(f"orbit.notice.show returned no {notice_id}")
+    return record  # pyright: ignore[reportUnknownVariableType]
+
+
+def _open_requests(listing: dict[str, Any], now: datetime) -> dict[str, tuple[str, ...]]:
+    """Open, unexpired decision request ids by task."""
+    found: dict[str, list[str]] = {}
+    for request in _records(listing.get("requests")):
+        if request.get("state") == "open" and not _expired(request, now):
+            found.setdefault(str(request.get("task_id", "")), []).append(str(request.get("id", "")))
+    found.pop("", None)
+    return {task_id: tuple(sorted(ids)) for task_id, ids in found.items()}
+
+
+def _mailed(outcomes: dict[str, str]) -> int:
+    return sum(1 for outcome in outcomes.values() if outcome in ("mailed", "counted"))
+
+
+def _notice_outcomes(outcomes: dict[str, str]) -> list[dict[str, str]]:
+    return [{"notice_id": key, "outcome": outcomes[key]} for key in sorted(outcomes)]
+
+
 # --- digest -------------------------------------------------------------------------------
 
 
 def digest(_input: dict[str, Any], context: dict[str, Any], deps: Deps) -> dict[str, Any]:
-    """Send one digest mail: proposed tasks, requests held for it, reminders, confirmations.
+    """Send one digest mail: proposed tasks, requests held for it, reminders, confirmations
+    and the notices still standing.
 
     Core's `orbit.decision.digest` raises the missing approval requests and returns the
-    digest set, so every request raised here is timed from this send. Nothing to list (and no
-    confirmations owed) sends no mail.
+    digest set, so every request raised here is timed from this send. Nothing to list (no
+    request, notice or owed confirmation) sends no mail.
     """
     config = _config(context, ("smtp_password", "channel_key"))
     if config.digest_mode == "off":
@@ -364,7 +532,8 @@ def digest(_input: dict[str, Any], context: dict[str, Any], deps: Deps) -> dict[
             for number, (section, request) in enumerate(picked[:DIGEST_MAX_ITEMS], start=1)
         ]
         owed = [_confirmation(entry) for entry in state["pending_confirmations"]]
-        if not items and not owed:
+        standing = _records(core.get("notices"))
+        if not items and not owed and not standing:
             state["last_digest"] = _run_record(now, sent=False, items=0, raised=raised)
             _save(store, state, now)
             return _digest_output(None, [], 0, raised, reason="nothing_to_list")
@@ -374,7 +543,9 @@ def digest(_input: dict[str, Any], context: dict[str, Any], deps: Deps) -> dict[
                 "|".join([now.isoformat(), *(str(i.request.get("id")) for i in items)]).encode()
             ).hexdigest()[:16]
         )
-        message = render.digest_mail(config, digest_id, items, owed, now, omitted=omitted)
+        message = render.digest_mail(
+            config, digest_id, items, owed, now, omitted=omitted, standing=standing
+        )
         with Outbox(config, secret(context, "smtp_password") or "", deps.smtp) as outbox:
             try:
                 outbox.send(message)
@@ -404,10 +575,18 @@ def digest(_input: dict[str, Any], context: dict[str, Any], deps: Deps) -> dict[
             )
         state["pending_confirmations"] = []
         state["last_digest"] = _run_record(
-            now, sent=True, id=digest_id, items=len(items), confirmations=len(owed), raised=raised
+            now,
+            sent=True,
+            id=digest_id,
+            items=len(items),
+            confirmations=len(owed),
+            raised=raised,
+            **({"notices": len(standing)} if standing else {}),
         )
         _save(store, state, now)
-    return _digest_output(digest_id, items, len(owed), raised, omitted=omitted)
+    return _digest_output(
+        digest_id, items, len(owed), raised, omitted=omitted, standing=len(standing)
+    )
 
 
 def _digest_output(
@@ -418,6 +597,7 @@ def _digest_output(
     *,
     reason: str | None = None,
     omitted: int = 0,
+    standing: int = 0,
 ) -> dict[str, Any]:
     output: dict[str, Any] = {
         "sent": digest_id is not None,
@@ -436,6 +616,8 @@ def _digest_output(
         "raised": raised,
         "omitted": omitted,
     }
+    if standing:
+        output["notices"] = standing
     if reason is not None:
         output["reason"] = reason
     return output
@@ -541,7 +723,8 @@ class _Halt(Exception):
 
 
 def poll(_input: dict[str, Any], context: dict[str, Any], deps: Deps) -> dict[str, Any]:
-    """Read unseen replies, authenticate them and submit each answer to core."""
+    """Send the notices still queued, then read unseen replies, authenticate them and submit
+    each answer to core."""
     config = _config(context, ("imap_password", "smtp_password"))
     store = _store(deps)
     now = deps.now()
@@ -549,6 +732,7 @@ def poll(_input: dict[str, Any], context: dict[str, Any], deps: Deps) -> dict[st
     mail_failures = 0
     with _locked(store, "poll"):
         state = _load(store)
+        owed, owed_error = _send_queued_notices(config, context, deps, store, state, now)
         try:
             with (
                 Mailbox(config, secret(context, "imap_password") or "", deps.imap) as mailbox,
@@ -580,7 +764,34 @@ def poll(_input: dict[str, Any], context: dict[str, Any], deps: Deps) -> dict[st
             )
         state["last_poll"] = _run_record(now, **counts)
         _save(store, state, now)
-    return {"messages": results, "counts": counts}
+    output: dict[str, Any] = {"messages": results, "counts": counts}
+    if owed:
+        output["notices"] = _notice_outcomes(owed)
+    if owed_error is not None:
+        output["notices_error"] = owed_error
+    return output
+
+
+def _send_queued_notices(
+    config: Config,
+    context: dict[str, Any],
+    deps: Deps,
+    store: StateStore,
+    state: dict[str, Any],
+    now: datetime,
+) -> tuple[dict[str, str], str | None]:
+    """Send the notices a quiet window or a failed run left queued; never fails the poll.
+
+    Returns the outcomes worth reporting and the error code when some stay queued.
+    """
+    try:
+        outcomes = _deliver_notices(config, context, deps, store, state, now, tool="poll")
+    except ToolError as error:
+        state["last_error"] = _error_record(now, "poll", error.code, error.message)
+        _save(store, state, now)
+        _log({"event": "notices_waiting", "code": error.code})
+        return {}, error.code
+    return {key: value for key, value in outcomes.items() if value != "deferred"}, None
 
 
 def _handle(run: _Poll, uid: str) -> dict[str, Any]:
@@ -603,6 +814,9 @@ def _handle(run: _Poll, uid: str) -> dict[str, Any]:
         return _drop(run, uid, sender, "envelope_sender_not_allowed", message)
     if not message.verdicts.passes:
         return _drop(run, uid, sender, "authentication_failed", message)
+    if message.answers_notice:
+        # Nothing to answer: kept flagged in the inbox for the operator's own reading.
+        return _drop(run, uid, sender, "notice_reply", message, flagged=True)
     if message.digest_ids:
         return _handle_digest(run, uid, sender, message)
     if len(message.tokens) != 1:
@@ -1031,6 +1245,7 @@ def _drop(
     message: inbound.Inbound | None,
     *,
     counted: bool = True,
+    flagged: bool = False,
 ) -> dict[str, Any]:
     """Leave the mail in the inbox, seen, with no reply and no core submission."""
     verdicts = message.verdicts.summary() if message is not None else {}
@@ -1047,7 +1262,7 @@ def _drop(
             request_id=_one_request_id(message),
         )
     _log({"event": "dropped", "uid": uid, **record})
-    run.mailbox.mark_seen(uid)
+    run.mailbox.mark_seen(uid, flagged=flagged)
     return _result(uid, "dropped", None, shown, reason=reason)
 
 

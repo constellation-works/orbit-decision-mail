@@ -225,6 +225,12 @@ class FakeCore:
     # Core's clock for the digest's raise times and its 24-hour expiry window.
     now: datetime = field(default_factory=lambda: datetime(2026, 10, 29, 9, 0, tzinfo=UTC))
     digest_enabled: bool = True
+    # Fleet notices by id, as `orbit.notice.show` returns them.
+    notices: dict[str, dict[str, Any]] = field(default_factory=lambda: {})
+
+    def post(self, record: dict[str, Any]) -> dict[str, Any]:
+        self.notices[record["id"]] = record
+        return record
 
     def add(self, request: dict[str, Any], task: dict[str, Any]) -> dict[str, Any]:
         self.requests[request["id"]] = request
@@ -254,6 +260,10 @@ class FakeCore:
             return self._submit(payload)
         if tool == "orbit.decision.digest":
             return self._digest(payload)
+        if tool == "orbit.notice.show":
+            if payload["id"] not in self.notices:
+                raise CoreRefusal("notice_not_found", "notice_not_found: no such notice")
+            return {"notice": json.loads(json.dumps(self.notices[payload["id"]]))}
         raise AssertionError(f"plugin called an ungranted tool {tool}")
 
     def _digest(self, payload: dict[str, Any]) -> dict[str, Any]:
@@ -296,12 +306,44 @@ class FakeCore:
             and datetime.fromisoformat(r["expires_at"].replace("Z", "+00:00")) <= horizon
         ]
         requests = approvals + [r for r in expiring if r not in approvals]
-        return {
+        output: dict[str, Any] = {
             "requests": requests,
             "raised": raised,
             "expiring": expiring,
             "count": len(requests),
         }
+        standing = self._standing()
+        if standing:
+            output["notices"] = standing
+        return output
+
+    def _standing(self) -> list[dict[str, Any]]:
+        """The digest's `notices`: open warns not written by the operator, oldest first."""
+        found = sorted(
+            (
+                record
+                for record in self.notices.values()
+                if record["status"] == "open"
+                and record["kind"] == "warn"
+                and record["author"]["class"] != "operator"
+            ),
+            key=lambda record: record["opened_at"],
+        )
+        return [
+            {
+                "id": record["id"],
+                "title": record["title"],
+                "workspace": record["workspace"],
+                "linked_task": record.get("linked_task"),
+                "age_seconds": int(
+                    (
+                        self.now
+                        - datetime.fromisoformat(record["opened_at"].replace("Z", "+00:00"))
+                    ).total_seconds()
+                ),
+            }
+            for record in found
+        ]
 
     def _request(self, request_id: str) -> dict[str, Any]:
         if request_id not in self.requests:
@@ -429,6 +471,26 @@ def proposed_task(task_id: str, title: str, description: str, **overrides: Any) 
         "status": "proposed",
         "readiness": {"ready": True, "gaps": []},
         "pilot_warnings": [],
+    }
+    record.update(overrides)
+    return record
+
+
+def notice(number: int = 1, **overrides: Any) -> dict[str, Any]:
+    """A resident's standing warn on ORB-42, opened 2026-10-29 03:30Z (5h 30m before NINE)."""
+    record: dict[str, Any] = {
+        "id": f"ntc_{number:016x}",
+        "workspace": {"id": "ws_orbit", "name": "orbit"},
+        "scope": "workspace",
+        "kind": "warn",
+        "title": f"Release gate {number} needs a right",
+        "body": "The release gate waits.\nSomebody with the grant must run it.",
+        "dedupe_key": "resident:ORB-7:release",
+        "author": {"class": "agent", "crew": "sonnet", "task_id": "ORB-7"},
+        "linked_task": {"id": "ORB-42", "workspace_id": "ws_orbit", "status": "blocked"},
+        "opened_at": "2026-10-29T03:30:00.123456789Z",
+        "expires_at": "2026-11-05T03:30:00.123456789Z",
+        "status": "open",
     }
     record.update(overrides)
     return record

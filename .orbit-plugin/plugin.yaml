@@ -5,13 +5,13 @@ metadata:
   version: 0.1.0
   description: >-
     Email transport for Orbit's human decision channel: mails decision requests on
-    held work over SMTP, polls a dedicated mailbox over IMAP, authenticates replies
+    held work and standing fleet notices over SMTP, polls a dedicated mailbox over IMAP, authenticates replies
     (sender allowlist, DKIM/SPF/DMARC) and submits them through orbit.decision.submit,
     where core verifies the token and applies the answer.
   homepage: https://github.com/constellation-works/orbit-decision-mail
 spec:
   requires:
-    orbit: ">=0.33.0 <1.0.0"
+    orbit: ">=0.55.0 <1.0.0"
     host_api: 1
     platforms: [linux, macos]
     # uv finds the interpreter; orbit is how the backend calls back into Orbit.
@@ -34,12 +34,14 @@ spec:
     network: any
     # Callbacks through the plugin's callback session. decision.submit applies an answer and
     # decision.digest raises the approval requests the digest lists; core allows both only
-    # for the channel bound to this plugin.
+    # for the channel bound to this plugin. notice.show reads the standing notice a
+    # notice mail describes.
     orbit_tools:
       - orbit.decision.digest
       - orbit.decision.list
       - orbit.decision.show
       - orbit.decision.submit
+      - orbit.notice.show
       - orbit.task.show
 
   secrets:
@@ -86,7 +88,10 @@ spec:
         numbered answers and the dashboard link, as `digest_mode` allows: `immediate` mails
         all, `daily` only block_triage (other gates wait for the digest), `off` none. Records
         what it sent in plugin state so a request is mailed once; a send failure, or a send
-        inside the quiet hours, fails the call so the routine retries.
+        inside the quiet hours, fails the call so the routine retries. With `notice_members`
+        (a notice_standing run) it instead sends one message for the standing notices, at
+        most ten detailed and the rest counted, with no token; inside the quiet hours it
+        succeeds and `poll` sends them after the window.
       execution_kind: mutating
       mcp_scope: workspace
       input_schema: { $ref: schemas/notify.request.json }
@@ -96,7 +101,8 @@ spec:
         Send the decision digest: one mail listing proposed tasks first (title, one-line
         summary, pilot state), then open requests nearing expiry or mailed under an older key
         epoch, then the requests `daily` mode held for it, each numbered with its own token,
-        followed by the answers applied from earlier digest replies. Raises what is missing
+        followed by the answers applied from earlier digest replies and the notices core
+        lists as still standing. Raises what is missing
         through orbit.decision.digest, so every request it lists is timed from this send.
         Sends nothing when there is nothing to list, when `digest_mode` is `off`, and fails
         retryably inside the quiet hours. A send failure fails the call.
@@ -106,15 +112,16 @@ spec:
       output_schema: { $ref: schemas/digest.response.json }
     - name: poll
       description: >-
-        Read unseen mail in the channel mailbox over IMAP. A reply from an allowlisted
+        Send any standing notices still queued, then read unseen mail in the channel
+        mailbox over IMAP. A reply from an allowlisted
         sender whose provider stamp shows DKIM and SPF pass (and no DMARC fail) is parsed
         with the closed answer grammar and submitted to orbit.decision.submit; core
         verifies and applies it. A reply to a digest mail answers item by item (`approve
         1,3`, `reject 2`); a bare `approve` or an unknown item number refuses the whole
         reply and applies nothing. Sends a confirmation (queued for the next digest when it
         answers a digest) or a rate-limited refusal mail, and files handled mail to the
-        processed folder. Forged or unknown mail is dropped
-        without a reply. Never deletes mail.
+        processed folder. Forged or unknown mail, and any reply to a notice mail, is left
+        unhandled in the inbox without a reply. Never deletes mail.
       execution_kind: mutating
       mcp_scope: workspace
       input_schema: { $ref: schemas/poll.request.json }
@@ -130,7 +137,7 @@ spec:
       output_schema: { $ref: schemas/parse-reply.response.json }
 
   definitions:
-    # The notify and poll steps and their jobs: a catalog layer, not copied.
+    # The notify, notice, poll and digest steps and their jobs: a catalog layer, not copied.
     activities: [definitions/activities/*.yaml]
     jobs: [definitions/jobs/*.yaml]
     # Seeded disabled into the workspace's .orbit/routines as decision-mail-<name>.

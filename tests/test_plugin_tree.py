@@ -13,6 +13,7 @@ import yaml
 
 from decision_mail import NAMESPACE, __version__
 from decision_mail.config import DEFAULTS, REQUIRED_KEYS
+from decision_mail.notices import MAX_MEMBERS
 from decision_mail.protocol import TOOLS, serve
 from decision_mail.tools import SECRET_NAMES, Deps
 from fakes import Clock, FakeCore, ImapServer, SmtpServer
@@ -119,7 +120,7 @@ def test_routines_ship_disabled_and_target_shipped_jobs() -> None:
     routines = definitions("routines")
     jobs = definitions("jobs")
     activities = definitions("activities")
-    assert set(routines) == {"notify", "poll", "digest"}
+    assert set(routines) == {"notify", "notice", "poll", "digest"}
     for routine in routines.values():
         assert routine["enabled"] is False
         assert routine["target"].removeprefix("job:") in jobs
@@ -127,6 +128,12 @@ def test_routines_ship_disabled_and_target_shipped_jobs() -> None:
     assert state["kind"] == "decision_requested"
     # Core's decision_requested trigger targets exactly this job name.
     assert routines["notify"]["target"] == "job:decision_request_pipeline"
+    standing = routines["notice"]["trigger"]["state"]
+    assert standing["kind"] == "notice_standing"
+    # Core's notice_standing trigger targets exactly this job name.
+    assert routines["notice"]["target"] == "job:notice_standing_pipeline"
+    # One batch holds every member of a pass, so one message carries and counts them.
+    assert standing["batch_size"] == standing["max_items"] == MAX_MEMBERS
     assert routines["poll"]["trigger"]["cron"]
     # Daily at 08:00 host-local. A routine has no `dedupe` key, so `overlap: forbid` (skip a
     # fire while the last digest still runs) is its form of skip_if_open.
@@ -186,6 +193,20 @@ def test_goldens_satisfy_the_output_schemas(tmp_path: Path) -> None:
         for secret in secrets.values():
             assert secret["value"] not in json.dumps(response), case["name"]
     assert core.calls == []
+
+
+def test_the_notice_job_hands_the_run_members_to_notify() -> None:
+    job = definitions("jobs")["notice_standing_pipeline"]["spec"]
+    # A run by hand carries no members and only sends what is queued.
+    assert job["default_input"] == {"state_automation": {"members": []}}
+    (step,) = job["steps"]
+    assert step["target"] == "activity:decision_mail_notice"
+    assert step["default_input"] == {
+        "input": {"notice_members": "{{ input.state_automation.members }}"}
+    }
+    config = definitions("activities")["decision_mail_notice"]["spec"]["config"]
+    # No fixed input: the step's input is what the tool receives.
+    assert config == {"tool": f"{NAMESPACE}.notify"}
 
 
 @pytest.mark.parametrize("name", ["notify", "poll", "digest"])

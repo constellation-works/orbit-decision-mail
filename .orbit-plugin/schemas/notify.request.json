@@ -12,6 +12,16 @@
     "resend": {
       "type": "boolean",
       "description": "Mail the selected requests again even when they were mailed before."
+    },
+    "notice_members": {
+      "type": "array",
+      "description": "The state members of a notice_standing run; each key is a notice id. When present the call mails standing notices instead of decision requests, and takes no other input.",
+      "items": {
+        "type": "object",
+        "properties": { "key": { "type": "string", "pattern": "^ntc_[0-9a-f]{16}$" } },
+        "required": ["key"]
+      },
+      "maxItems": 50
     }
   },
   "additionalProperties": false

@@ -30,6 +30,10 @@ _BODY_ITEM = re.compile(
     rf"^[>\s]*orbit-item:\s*(\d{{1,3}})\s+({_REQUEST_ID})\s+([A-Za-z2-7]{{26}})\s*$",
     re.MULTILINE,
 )
+# A notice mail is recognised by what a reply keeps of it: its subject, or the Message-ID it
+# answers. Neither carries a token.
+_SUBJECT_NOTICE = re.compile(r"\[orbit\] standing notices?: [^\[\]]*\[nm-[0-9a-f]{16}\]\s*$")
+NOTICE_MESSAGE_ID = "orbit-notice."
 _COMMENT = re.compile(r"\([^()]*\)")
 _RECIPIENT_HEADERS = ("To", "Cc", "Delivered-To", "X-Original-To", "Envelope-To")
 
@@ -65,6 +69,8 @@ class Inbound:
     # to a single-request mail carries neither.
     digest_ids: frozenset[str] = frozenset()
     digest_items: tuple[tuple[int, str, str], ...] = ()
+    # A reply to a standing-notice mail, which asks for no answer (design §13.4).
+    answers_notice: bool = False
 
     @property
     def sender(self) -> str | None:
@@ -111,7 +117,16 @@ def read(raw: bytes, config: Config) -> Inbound:
         verdicts=judge(stamp, sender_domain),
         digest_ids=frozenset(digest_ids),
         digest_items=tuple(sorted(items)),
+        answers_notice=_answers_notice(message, config),
     )
+
+
+def _answers_notice(message: EmailMessage, config: Config) -> bool:
+    subject = " ".join(" ".join(_headers(message, "Subject")).split())
+    if _SUBJECT_NOTICE.search(subject):
+        return True
+    pattern = rf"<{re.escape(NOTICE_MESSAGE_ID)}nm-[0-9a-f]{{16}}@{re.escape(config.domain)}>"
+    return re.search(pattern, " ".join(_headers(message, "In-Reply-To")), re.IGNORECASE) is not None
 
 
 def select_stamp(headers: list[str], authserv_id: str) -> str | None:

@@ -367,7 +367,7 @@ def test_a_version_1_state_file_loads_and_the_next_save_stamps_the_current_schem
     _deliver(rig, reply("1", token="A" * 26, sender="mallory@example.net"))
     poll(rig)
     saved = json.loads(path.read_text())
-    assert saved["schema_version"] == SCHEMA_VERSION == 3
+    assert saved["schema_version"] == SCHEMA_VERSION == 4
     assert RID in saved["notified"]
     assert saved["counters"]["drops"]["sender_not_allowed"] == 1
     blob = path.read_text()

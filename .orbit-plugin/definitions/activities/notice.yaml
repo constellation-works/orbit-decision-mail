@@ -1,0 +1,16 @@
+# The deterministic step behind notice_standing_pipeline: one decision-mail.notify call
+# with the run's standing notices, no model. It mails them; it applies nothing.
+schemaVersion: 2
+kind: Activity
+metadata:
+  name: decision_mail_notice
+spec:
+  type: deterministic
+  description: >-
+    Mail the standing fleet notices a notice_standing run carries, in one message, through
+    decision-mail.notify.
+  input_schema_json:
+    type: object
+  action: plugin.tool_call
+  config:
+    tool: decision-mail.notify
