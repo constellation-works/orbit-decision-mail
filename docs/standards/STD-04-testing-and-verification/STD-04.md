@@ -3,11 +3,11 @@ id: STD-04-testing-and-verification
 title: Testing and verification — test design, hermetic tests, honest gates, docs as contracts, and evidence-based verification conduct
 summary: Normative rules for how a change is tested and verified — boundary-first tests with unit tests only by admission, regression tests that drive the real entry point and fail before the fix, no weakened guards, behaviour-only and hermetic tests, visible skips, root-caused flakes, gates that cannot pass vacuously, regenerated artifacts, docs claims and examples as contracts, and the evidence whoever makes the change (human or agent) must produce before calling it done; follow it in any project with tests, CI or docs.
 tags: [standard, docs]
-version: 3
+version: 5
 status: active
 concern: "Do the tests, and the verification the author states, prove what the change claims?"
 created_date: 2026-09-26
-updated_date: 2026-12-08
+updated_date: 2026-12-14
 last_validated: 2026-10-03
 related: [STD-01-cli-surface, STD-02-architecture-and-errors, STD-03-concurrency-and-process-safety, STD-05-security-boundaries, STD-06-design-docs-and-feature-tracking]
 binds:
@@ -28,7 +28,7 @@ Every rule is portable. A single-crate CLI or a small Python tool with no CI run
 Orbit is the worked example, not the audience. Orbit paths are relative to `codebases/orbit/`.
 
 Other standards own the neighbouring rules, and this one does not repeat them:
-- **Test layout and behaviour-only assertions in Rust** are [STD-02](../STD-02-architecture-and-errors/STD-02.md) §R19 to §R21. §R5 below extends the behaviour-only rule to every language. STD-02 says *where* a Rust unit test lives; §R23 below decides *whether* one should exist.
+- **Test layout and behaviour-only assertions in Rust** are [STD-02's Rust rules](../STD-02-architecture-and-errors/rust/rules.md) §R19 to §R21. §R5 below extends the behaviour-only rule to every language. STD-02 says *where* a Rust unit test lives; §R23 below decides *whether* one should exist.
 - **Test waits, fixture process guards, the self-re-exec ban and host-state isolation** are [STD-03](../STD-03-concurrency-and-process-safety/STD-03.md) §R17 to §R20. Runtime containment and wall-clock limits for test runs are STD-03 §R21 and §R22.
 - **Help text and golden-tested CLI surfaces** are [STD-01](../STD-01-cli-surface/STD-01.md) §R22 and §R24.
 - **Security boundaries** are STD-05-security-boundaries. Only the documented claim about a boundary (§R13) is in scope here.
@@ -66,6 +66,7 @@ This standard is a directory. This file holds the binding text: the rules, where
   - behaviour that a boundary test already covers.
 - **R24.** Every golden or snapshot diff in a change MUST be explained by that change. Regenerating goldens to turn a gate green without reviewing and explaining the diff is relaxing a guard (§R3).
 - **R25.** A unit test MAY be retired when a boundary test or golden now covers its behaviour, or when it fails §R23's admission criteria. It MUST NOT be retired while it is the only guard of a security invariant or a cited incident: either that guard moves to the boundary in the same change, or the test stays. A kept test keeps the support code it depends on, including test seams and child-process entry points.
+- **R31.** Every pull request or equivalent change record MUST report test cases added, retired or consolidated and changes to expensive invocations, including when unchanged. For each new case, name the observable failure the nearest existing guard would miss. Extend that guard for another input to the same invariant where possible. Justify a separate test layer, subprocess, compilation or environment by the distinct behaviour or isolation it needs. For a retirement, name the surviving guard or explain why the case fails §R23, subject to §R25. CI MUST report test execution time on runs that exercise the suite. Test counts alone MUST NOT decide admission or retirement.
 
 ### Hermeticity and isolation
 
@@ -79,6 +80,7 @@ This standard is a directory. This file holds the binding text: the rules, where
 - **R10.** A gate that ran zero tests or asserted nothing MUST fail. Every test selection in a gate (a filter, a named group, an ignored-only leg) MUST select at least one test. A tool the gate depends on MUST be present, or the gate fails. A missing tool never degrades to empty, "clean" output.
 - **R11.** Generated and derived artifacts MUST be regenerated in the same change as their source. These include goldens, snapshots, mirrored or vendored copies, generated indexes and lockfiles.
 - **R12.** The fast local gate an author runs before handoff MUST include every parity and drift check that CI runs: the cheap `--check` modes of generators, mirrors and indexes. Only checks that need a full build MAY be CI-only.
+- **R32.** For each platform-specific CI job, document the behavior that requires that platform. Keep general checks on every change. A selective native check MUST report a skip explicitly and run when scope is uncertain. Cancel superseded pull request checks and coalesce redundant branch checks without displacing required candidate runs. Before release, verify the exact integrated revision on every required platform. Track runner minutes and queue delay separately by repository and platform.
 
 ### Docs as contracts
 
@@ -106,7 +108,7 @@ This standard is a directory. This file holds the binding text: the rules, where
 
 ## Applies to
 
-- `universal`: R1 to R30. Any project with tests, CI or documentation, of any size or language, and any author of a change, human or agent.
+- `universal`: R1 to R32. Any project with tests, CI or documentation, of any size or language, and any author of a change, human or agent.
 - `rust`: the nextest, `#[ignore]`, `cargo test --doc` and `--include-ignored` gates in [`checks.md`](checks.md). Rust projects also follow STD-02 §R19 to §R21 for test layout.
 - `cli`: R13 and R14 bind on help text and documented command lines, alongside STD-01 §R22 and §R24.
 - `stateful`: R19 to R22 bind hardest where the state is shared: trackers, remotes and repositories with more than one actor.
@@ -122,4 +124,4 @@ Some deviations are expected, and the decision still needs to be recorded:
 Known deviations in the exemplar itself, so adopters do not copy them:
 - At `e40faaf3e` (2026-10-03), Orbit had about 7,675 unit tests, and most of them are not admitted under §R23. A per-crate review kept 180. Adding the replacement boundary coverage and retiring the rest is tracked by ORB-13812 to ORB-13836.
 - `crates/orbit-cli/tests/mcp_roundtrip.rs#readonly_state_mount_keeps_cli_and_mcp_reads_observational` returns early, printing nothing, when bubblewrap mount namespaces are unavailable. No CI mode fails that skip (against R8).
-- `scripts/check-workflow-action-pins.sh` warns and exits 0 with no network, or when rate-limited, and it makes no exception for CI (against R10).
+- `scripts/ci/check-workflow-action-pins.sh` warns and exits 0 with no network, or when rate-limited, and it makes no exception for CI (against R10).
