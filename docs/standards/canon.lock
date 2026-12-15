@@ -5,13 +5,25 @@ tool = "canon 0.1.0"
 [canon]
 url = "https://github.com/constellation-works/constellation-hub.git"
 name = "constellation"
-commit = "6116894bbeebf036a208728562c2869c5f355968"
+commit = "7da244514ac658247194e98aff96d55ccd36eac3"
 
 [principles]
 version = 1
 tree = "cd44563cad5958737c677846ecf7e5ee894b8e5c"
 
 [forward]
+"STD-08 §R1" = { successors = ["STD-06 §R17"], relocated = [] }
+"STD-08 §R10" = { successors = ["STD-01 §R40"], relocated = [] }
+"STD-08 §R11" = { successors = ["STD-02 §R56"], relocated = [] }
+"STD-08 §R12" = { successors = ["CP-8"], relocated = [] }
+"STD-08 §R2" = { successors = ["CP-4"], relocated = [] }
+"STD-08 §R3" = { successors = ["STD-11 §R29"], relocated = [] }
+"STD-08 §R4" = { successors = ["STD-11 §R30"], relocated = [] }
+"STD-08 §R5" = { successors = ["STD-01 §R39"], relocated = [] }
+"STD-08 §R6" = { successors = [], relocated = ["codebases/orbit/docs/principles/08-orbit-design-rules.md#records-agents-read-and-write — delta-only cycle and run records"] }
+"STD-08 §R7" = { successors = [], relocated = ["codebases/orbit/docs/principles/08-orbit-design-rules.md#records-agents-read-and-write — machine bookkeeping stays out of a record's readable body"] }
+"STD-08 §R8" = { successors = [], relocated = ["docs/domain/DM-01-formation-house/DM-01.md#request-routing and codebases/orbit/docs/principles/08-orbit-design-rules.md#records-agents-read-and-write — an ask for a person goes through its channel once"] }
+"STD-08 §R9" = { successors = ["CP-4"], relocated = [] }
 "STD-10 §R1" = { successors = ["STD-11 §R20"], relocated = [] }
 "STD-10 §R10" = { successors = ["STD-11 §R16", "STD-11 §R25"], relocated = [] }
 "STD-10 §R11" = { successors = ["STD-11 §R18"], relocated = [] }
@@ -44,10 +56,10 @@ tree = "0a7122b48d3a532d56279d6f5486e7a2c274ccb8"
 
 [[standard]]
 id = "STD-04"
-version = 3
-tree = "ec43073a39baecae9c032ea85fb83415c0dd4875"
+version = 5
+tree = "31308a630b78157ec9a36a9357c456e25eb654bd"
 
 [[standard]]
 id = "STD-05"
-version = 1
-tree = "17c6422466bcc626d0064f5f130a323fcb5b4529"
+version = 3
+tree = "a0a6da27a3f86c9b53005bfb2da2a1afd47653b6"
