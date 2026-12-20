@@ -11,6 +11,7 @@
 - Mail is untrusted data: message bodies and headers are parsed, never executed or followed, and only the closed answer grammar of design §6 is accepted.
 - Plugin state never holds a secret, a token, a message body or a header dump.
 - Daniel owns releases, `orbit plugin add/upgrade/enable` with grants, the mailbox and its secrets, and channel registration.
+- Never commit secrets: not in code, docs, records, commit messages or filenames.
 
 ## Branching
 
