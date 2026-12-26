@@ -11,10 +11,13 @@ This directory holds read-only copies of the standards this repository adopts fr
 | STD-03 | 3 | Concurrency and process safety — locks, channels, durable writes, state evolution, subprocess lifecycles, destructive operations, remote effects, test containment and resource bounds | [STD-03-concurrency-and-process-safety/STD-03.md](STD-03-concurrency-and-process-safety/STD-03.md) |
 | STD-04 | 7 | Testing and verification — test design, hermetic tests, honest gates, docs as contracts, and evidence-based verification conduct | [STD-04-testing-and-verification/STD-04.md](STD-04-testing-and-verification/STD-04.md) |
 | STD-05 | 4 | Security boundaries — authority, filesystem containment, child environments, redaction, local network surfaces, supply chain and consent | [STD-05-security-boundaries/STD-05.md](STD-05-security-boundaries/STD-05.md) |
+| STD-09 | 9 | Project docs — a shared structure for the README and common repository documentation | [STD-09-project-docs/STD-09.md](STD-09-project-docs/STD-09.md) |
+| STD-11 | 7 | Agent context — skills, instruction files, and any context an agent rereads | [STD-11-agent-context/STD-11.md](STD-11-agent-context/STD-11.md) |
+| STD-12 | 13 | Language and source style — names, layout and idiom, as a common core with one subgroup per language | [STD-12-source-style/STD-12.md](STD-12-source-style/STD-12.md) |
 
 Each standard is a directory. `STD-nn.md` holds its rules, where they apply and how to deviate: read it first. `why.md` explains each rule, `checks.md` names what enforces it, `exemplars.md` gives worked examples, `CHANGELOG.md` records its versions, and `rules.toml` indexes its rules.
 
-Source: `https://github.com/constellation-works/constellation-hub.git` at commit `c22f32698968cd89c43080525629248eab785b5b`; `canon.lock` records each standard's pin.
+Source: `https://github.com/constellation-works/constellation-hub.git` at commit `df8da5b1e85729ee000074b4dc5f6ca7f39d4556`; `canon.lock` records each standard's pin.
 
 ## Normative
 
@@ -39,10 +42,18 @@ From this repository's root:
     # change the declared set, then sync
     canon adopt STD-nn
 
-Profile: [cli, rust, service, stateful, ui]
+Profile: [service, stateful]
 Principles v1: [principles.md](principles/principles.md)
 - STD-03: common
 - STD-04: common
 - STD-05: common
+- STD-09: common
+- STD-11: common
+- STD-12: common
+- Declined STD-01: Orbit calls the plugin; it ships no command for people
+- Declined STD-02: written mostly for larger programs in several layers; declined for now
+- Declined STD-06: the plugin's design is kept in Orbit's repository
+- Declined STD-07: the plugin renders no screen
+- Declined STD-16: the plugin publishes no releases
 
 0 deviations recorded in canon.toml.

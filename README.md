@@ -19,6 +19,8 @@ The design is Orbit's
 §10 lists the slices. Operators follow [docs/runbook.md](docs/runbook.md) from the mailbox
 through registration, key rotation, revocation and outage recovery.
 
+[docs/README.md](docs/README.md) lists every page by subject.
+
 ## Layout
 
 - `.orbit-plugin/` is the installable plugin and the only copy of the code: `plugin.yaml`,
