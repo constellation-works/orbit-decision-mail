@@ -1,3 +1,35 @@
 [adopt]
+format = 2
+profile = ["service", "stateful"]
 canon = "https://github.com/constellation-works/constellation-hub.git"
-standards = ["STD-03", "STD-04", "STD-05"]
+standards = ["STD-03", "STD-04", "STD-05", "STD-09", "STD-11", "STD-12"]
+
+[[adopt.declined]]
+standard = "STD-01"
+version = 8
+reason = "Orbit calls the plugin; it ships no command for people"
+decision = "docs/decisions.md#std-01-is-declined-the-plugin-has-no-command-for-people"
+
+[[adopt.declined]]
+standard = "STD-02"
+version = 21
+reason = "written mostly for larger programs in several layers; declined for now"
+decision = "docs/decisions.md#std-02-is-declined-for-now-the-plugin-is-small"
+
+[[adopt.declined]]
+standard = "STD-06"
+version = 8
+reason = "the plugin's design is kept in Orbit's repository"
+decision = "docs/decisions.md#std-06-is-declined-orbit-keeps-the-design"
+
+[[adopt.declined]]
+standard = "STD-07"
+version = 22
+reason = "the plugin renders no screen"
+decision = "docs/decisions.md#std-07-is-declined-the-plugin-has-no-screen"
+
+[[adopt.declined]]
+standard = "STD-16"
+version = 3
+reason = "the plugin publishes no releases"
+decision = "docs/decisions.md#std-16-is-declined-the-plugin-publishes-no-releases"

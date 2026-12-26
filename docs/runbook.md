@@ -1,11 +1,41 @@
+---
+type: runbook
+summary: How to set up, run, secure and repair the email decision channel.
+reader: the operator who runs the email decision channel on its host
+question: how do I set the channel up, keep it safe, and act when mail stops?
+created_date: 2026-10-25
+updated_date: 2026-12-26
+---
+
 # decision-mail runbook
 
-Operator steps for the email decision channel on dk-server-2. The plugin is a transport:
-it mails requests and standing notices, and submits authenticated replies through
-`orbit.decision.submit`. Core
-applies the answer. Nothing in this runbook asks you to paste a password, a channel key or
-a reply token into a file, a command argument or a chat. Commands that take a secret prompt
-for it and do not echo it.
+This runbook sets up and looks after the email channel that mails Orbit's decision requests and applies the replies. Use it to install the channel, rotate its key, revoke it, or act when mail stops.
+
+```bash
+orbit tool run decision-mail.status
+```
+
+`transport` is `ready` when the channel works. If the tool is unknown, start at section 1.
+
+**On this page**
+
+- [Before you start](#before-you-start)
+- [1. Mailbox that stamps Authentication-Results](#1-mailbox-that-stamps-authentication-results)
+- [2. Install and grants](#2-install-and-grants)
+- [3. Secrets](#3-secrets)
+- [4. Config](#4-config)
+- [5. Register the channel and the sender allowlist](#5-register-the-channel-and-the-sender-allowlist)
+- [6. Enable the routines](#6-enable-the-routines)
+- [7. What you can see without the logs](#7-what-you-can-see-without-the-logs)
+- [8. Rotate the key](#8-rotate-the-key)
+- [9. Revoke the channel](#9-revoke-the-channel)
+- [10. SMTP or IMAP is down](#10-smtp-or-imap-is-down)
+
+## Before you start
+
+The operator steps are for dk-server-2. The plugin is a transport: it mails requests and standing notices, and submits authenticated replies through `orbit.decision.submit`. Core applies the answer.
+
+Nothing in this runbook asks you to paste a password, a channel key or a reply token into a file, a command argument or a chat. Commands that take a secret prompt for it and do not echo it.
 
 Placeholders:
 
@@ -231,10 +261,25 @@ Counters accumulate until the state file is replaced. They cover:
 
 | Counter | When it moves |
 |---|---|
-| `drops.<reason>` | The plugin dropped a message before core: sender not allowlisted, envelope sender not allowlisted, authentication failed, malformed or missing token, unknown request, not addressed to the channel, unreadable, too large, or a reply to a notice mail (`notice_reply`, left flagged for you to read). |
-| `refusals.<code>` | Core refused a submission. Silent codes (`sender_not_allowed`, `authentication_failed`, `request_not_found`) get no reply mail. The others get the design's refusal mail, except a code that needs you (`decision_channel_disabled`, `channel_not_registered`, `caller_not_allowed`), which stops the poll and leaves the message unseen. |
+| `drops.<reason>` | The plugin dropped a message before core. The reasons are listed below. |
+| `refusals.<code>` | Core refused a submission. What happens next depends on the code; see the next table. |
 | `transport.smtp` / `transport.imap` | A send failed, or the poll could not log in or read the mailbox. |
 | `loop_guard` | A fourth unparseable reply for one request was not answered. The first three still get a re-listing. |
+
+A message is dropped for one of these reasons:
+
+- The sender or the envelope sender is not allowlisted, or authentication failed.
+- The token is malformed or missing, or the request is unknown.
+- The message is not addressed to the channel, is unreadable or is too large.
+- It replies to a notice mail (`notice_reply`). It is left flagged for you to read.
+
+A refusal is answered by its code:
+
+| Code | What the plugin does |
+|---|---|
+| `sender_not_allowed`, `authentication_failed`, `request_not_found` | It sends no reply mail. |
+| `decision_channel_disabled`, `channel_not_registered`, `caller_not_allowed` | These need you. The poll stops, and the message stays unseen. |
+| Any other code | It sends the design's refusal mail. |
 
 An event is `at`, `kind`, `reason`, `sender` and `request_id`. The newest 20 are kept;
 the oldest is dropped first. The 21st does not erase a counter. Events never include the
@@ -319,8 +364,9 @@ send failed, and a message is never dropped because the mailbox could not be rea
 
 **SMTP.** `decision-mail.notify` returns `smtp_failed` and is retryable. The request stays
 open and un-mailed, so the routine's next attempt sends it. The status panel shows the
-error, `transport.smtp` increments, and an event with the request id is appended. Mail
-that did get a reply applied is already applied: if the confirmation or the refusal mail
+error, `transport.smtp` increments, and an event with the request id is appended.
+
+Mail that did get a reply applied is already applied: if the confirmation or the refusal mail
 then fails to send, the reply is still filed, `transport.smtp` increments, and the human
 may not see the confirmation. Check the request on the dashboard; there is no second
 confirmation tool. The counter is the record that the notice did not go out.
@@ -335,6 +381,7 @@ unseen in the inbox and are handled oldest-first on the next successful poll, wi
 same token and binding checks as if the poll had not been late. A long outage means
 decisions apply late, or the request expires and a late reply is refused
 `request_expired`. It does not mean a stale reply applies against a hold that has moved.
+
 `transport.imap` increments once per failed poll. When the mailbox is back, one successful
 `orbit tool run decision-mail.poll` (or simply waiting for the five-minute routine) drains
 the unseen mail. Watch `activity` afterwards: a burst of drops is a stamp or allowlist

@@ -6,7 +6,7 @@ summary: Email transport plugin for Orbit's human decision channel — mails dec
 status: active
 stack: Python
 gate: direct
-standards: STD-03,STD-04,STD-05
+standards: STD-03,STD-04,STD-05,STD-09,STD-11,STD-12
 agents: "—"
 ---
 
